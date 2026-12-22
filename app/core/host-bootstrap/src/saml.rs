@@ -143,19 +143,32 @@ fn gen_uid() -> Result<String, Box<dyn Error>> {
     Ok(b.iter().map(|x| format!("{x:02X}")).collect())
 }
 
-/// POST the bootstrap request via curl; returns the response body.
-fn bootstrap_post(cfg: &SamlConfig, redirect_port: u16, uid: &str) -> Result<String, Box<dyn Error>> {
-    let url = format!("https://{}:{}/saml_login?", cfg.server, cfg.saml_port);
+/// The bootstrap path. The gateway closes the connection without a reply unless the
+/// empty query (the trailing `?`) is present.
+const BOOTSTRAP_TARGET: &str = "/saml_login?";
+
+/// The curl arguments for the bootstrap POST.
+fn bootstrap_args(cfg: &SamlConfig, redirect_port: u16, uid: &str) -> Vec<String> {
+    let url = format!("https://{}:{}{BOOTSTRAP_TARGET}", cfg.server, cfg.saml_port);
     let data = format!("UID={uid}&REDIRECT_PORT={redirect_port}");
     let mut args: Vec<String> = vec!["-s".into(), "--max-time".into(), "30".into()];
     args.extend(crate::tls::curl_tls_args(&cfg.server, cfg.saml_port, cfg.insecure));
     args.extend([
         "-X".into(), "POST".into(),
+        // The curl in macOS 27.3 (8.14.1) drops an empty query from the URL, so the
+        // request target is given verbatim.
+        "--request-target".into(), BOOTSTRAP_TARGET.into(),
         "-H".into(), "Content-Type: application/x-www-form-urlencoded".into(),
         "-H".into(), format!("UID: {uid}"),
         "--data".into(), data,
         url,
     ]);
+    args
+}
+
+/// POST the bootstrap request via curl; returns the response body.
+fn bootstrap_post(cfg: &SamlConfig, redirect_port: u16, uid: &str) -> Result<String, Box<dyn Error>> {
+    let args = bootstrap_args(cfg, redirect_port, uid);
     let out = Command::new("curl").args(&args).output()?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
@@ -399,6 +412,28 @@ fn percent_decode(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The request line the system curl really sends, not just the arguments: curl
+    /// 8.14.1 normalizes the URL and drops the `?` the gateway requires.
+    #[test]
+    #[ignore = "loopback sockets require local-network permission in the sandbox"]
+    fn bootstrap_request_keeps_the_empty_query() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let n = stream.read(&mut buf).unwrap();
+            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n").unwrap();
+            String::from_utf8_lossy(&buf[..n]).lines().next().unwrap_or_default().to_owned()
+        });
+        let cfg = SamlConfig { server: "127.0.0.1".into(), saml_port: port.into(), ..Default::default() };
+        let mut args = bootstrap_args(&cfg, 1, "UID");
+        let url = args.last_mut().unwrap();
+        *url = url.replacen("https://", "http://", 1);
+        assert!(Command::new("curl").args(&args).status().unwrap().success());
+        assert_eq!(server.join().unwrap(), "POST /saml_login? HTTP/1.1");
+    }
 
     #[test]
     fn a_cancelled_wait_gives_up_before_the_timeout() {
