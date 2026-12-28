@@ -68,9 +68,9 @@ than every build ever activated.
   keeps `main` from shipping below it.
 - The host (`app/Host/Info.plist`) is the product version: the tag, the package and the
   update notice use it. It is not subject to the extension rule.
-- Until the release is cut the host is numbered 0.9.1, build 45, and the provider 1.3.3
+- Until the release is cut the host is numbered 0.9.2, build 46, and the provider 1.3.3
   build 53. Every host build that is installed on another Mac bumps the patch and the
-  build (0.9.2/46 next) in the same PR that changes the line above, because
+  build (0.9.3/47 next) in the same PR that changes the line above, because
   `app/check-version-parity.sh` fails when this sentence and the plist disagree. The release commit changes the host's display version to 1.0.0 (one plist
   edit) once the team agrees the build is the one to ship. A suffix such as `1.0.0~b1` or
   `1.0.0-beta1` is not used: git refuses `~` in a tag, `app/package.sh` accepts only dotted
